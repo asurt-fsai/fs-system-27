@@ -40,8 +40,8 @@ jobs:
             "planning-classical")    SECRET_NAME="WEBHOOK_PLANNING_CLASSICAL" ;;
             "planning-deeplearning") SECRET_NAME="WEBHOOK_PLANNING_DL" ;;
             "planning-skidpad")      SECRET_NAME="WEBHOOK_PLANNING_SKIDPAD" ;;
+            "psi")                   SECRET_NAME="WEBHOOK_PSI" ;;
           esac
-
           echo "secret_name=$SECRET_NAME" >> "$GITHUB_OUTPUT"
 
       #Subteam mirroring

@@ -1,17 +1,24 @@
 name: Send Discord Commit Message on Push
-on: [push]
+
+on:
+  push:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   discord_notify:
+    name: Send Commit Alert to Discord
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      #Master webhook
+      #el Master webhook (receives all commits + merged PRs on staging/main)
       - name: Send Alert to Master CI Channel
         uses: tristanbudd/discord-commit-github-action@master
         with:
@@ -23,7 +30,7 @@ jobs:
           show-commit-author: true
           show-commit-link: true
 
-      #Subteam routing
+      #Subteam commit routing
       - name: Resolve Subteam Channel Webhook
         id: route
         env:
@@ -40,11 +47,12 @@ jobs:
             "planning-classical")    SECRET_NAME="WEBHOOK_PLANNING_CLASSICAL" ;;
             "planning-deeplearning") SECRET_NAME="WEBHOOK_PLANNING_DL" ;;
             "planning-skidpad")      SECRET_NAME="WEBHOOK_PLANNING_SKIDPAD" ;;
+            "psi")                   SECRET_NAME="WEBHOOK_PSI" ;;
           esac
 
           echo "secret_name=$SECRET_NAME" >> "$GITHUB_OUTPUT"
 
-      #Subteam mirroring
+      #Subteam commit mirroring
       - name: Send Alert to Subteam Channel
         if: steps.route.outputs.secret_name != ''
         uses: tristanbudd/discord-commit-github-action@master
@@ -56,3 +64,75 @@ jobs:
           show-commit-branch: true
           show-commit-author: true
           show-commit-link: true
+
+  pr_notify:
+    name: Send PR Alert to Discord
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      #Route PR alerts by destination (base) branch
+      - name: Resolve PR Target Webhook
+        id: pr_route
+        env:
+          TARGET_BRANCH: ${{ github.base_ref }}
+        run: |
+          TARGET_LOWER="${TARGET_BRANCH,,}"
+          SECRET_NAME=""
+          EMBED_COLOR="41371"
+
+          case "$TARGET_LOWER" in
+            "staging"|"main")
+              SECRET_NAME="WEBHOOK_URL"
+              EMBED_COLOR="16750848"
+              ;;
+            "control")               SECRET_NAME="WEBHOOK_CONTROL_REQUEST" ;;
+            "perception-camera")     SECRET_NAME="WEBHOOK_PERCEPTION_CAMERA_REQUEST" ;;
+            "perception-lidar")      SECRET_NAME="WEBHOOK_PERCEPTION_LIDAR_REQUEST" ;;
+            "slam")                  SECRET_NAME="WEBHOOK_SLAM_REQUEST" ;;
+            "planning-classical")    SECRET_NAME="WEBHOOK_PLANNING_CLASSICAL_REQUEST" ;;
+            "planning-deeplearning") SECRET_NAME="WEBHOOK_PLANNING_DL_REQUEST" ;;
+            "planning-skidpad")      SECRET_NAME="WEBHOOK_PLANNING_SKIDPAD_REQUEST" ;;
+            "psi")                   SECRET_NAME="WEBHOOK_PSI_REQUEST" ;;
+          esac
+
+          echo "secret_name=$SECRET_NAME" >> "$GITHUB_OUTPUT"
+          echo "embed_color=$EMBED_COLOR" >> "$GITHUB_OUTPUT"
+
+      - name: Send PR Alert to Discord
+        if: steps.pr_route.outputs.secret_name != ''
+        env:
+          PR_WEBHOOK: ${{ secrets[steps.pr_route.outputs.secret_name] }}
+          EMBED_COLOR: ${{ steps.pr_route.outputs.embed_color }}
+          PR_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AUTHOR: ${{ github.actor }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          if [ -z "$PR_WEBHOOK" ]; then
+            echo "Error: Secret ${{ steps.pr_route.outputs.secret_name }} is empty or missing."
+            exit 1
+          fi
+
+          PAYLOAD=$(jq -n \
+            --arg title "PR #${PR_NUMBER}: ${PR_TITLE}" \
+            --arg url "$PR_URL" \
+            --arg desc "**Action:** ${PR_ACTION}
+          **Author:** @${PR_AUTHOR}
+          **Merge:** \`${HEAD_BRANCH}\` → \`${BASE_BRANCH}\`" \
+            --arg footer "$REPO_NAME" \
+            --argjson color "$EMBED_COLOR" \
+            '{
+              embeds: [{
+                title: $title,
+                url: $url,
+                description: $desc,
+                color: $color,
+                footer: { text: $footer }
+              }]
+            }')
+
+          curl -f -s -S -H "Content-Type: application/json" -d "$PAYLOAD" "$PR_WEBHOOK"
